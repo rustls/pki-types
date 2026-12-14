@@ -1,7 +1,7 @@
 [package]
 name = "rustls-pki-types"
 version = "1.16.0"
-edition = "2021"
+edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 description = "Shared types for the rustls PKI ecosystem"
