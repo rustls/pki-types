@@ -403,3 +403,15 @@ fn section_too_large_display() {
         "PEM section exceeds maximum allowed size of 256 MB"
     );
 }
+
+#[test]
+fn new_begin_discards_previous_unclosed_section() {
+    let data = b"-----BEGIN PRIVATE KEY-----\nQUFB\n-----BEGIN CERTIFICATE-----\naGk=\n-----END CERTIFICATE-----\n";
+
+    let cert = CertificateDer::from_pem_slice(data).unwrap();
+    assert_eq!(cert.as_ref(), b"hi");
+
+    let (kind, der) = pem::from_buf(&mut Cursor::new(&data[..])).unwrap().unwrap();
+    assert_eq!(kind, pem::SectionKind::Certificate);
+    assert_eq!(der, b"hi");
+}
