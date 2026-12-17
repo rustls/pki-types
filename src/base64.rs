@@ -715,7 +715,7 @@ mod tests {
             return;
         }
 
-        let input = [b'a'];
+        let input = *b"a'";
         cg::monitor_command(format!(
             "make_memory undefined {:p} {}",
             input.as_ptr(),
