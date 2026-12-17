@@ -47,7 +47,26 @@ fn decode<'a>(
 
     const SHIFT_INITIAL: i32 = (8 - 1) * 6;
 
-    for byte in input.iter().copied() {
+    let mut remaining = input;
+    loop {
+        // fast path: decode whole blocks for as long as they contain only
+        // code points.  anything else is left to the slow path below.
+        if used == 0 {
+            while let Some((block, rest)) = remaining.split_first_chunk() {
+                let Some(decoded) = decode_block(block, &decode_byte) else {
+                    break;
+                };
+                write_block(decoded, output, &mut output_offset)?;
+                remaining = rest;
+            }
+        }
+
+        // slow path: handle one byte, which may be whitespace, padding or invalid.
+        let Some((&byte, rest)) = remaining.split_first() else {
+            break;
+        };
+        remaining = rest;
+
         let (item, pad) = match decode_byte(byte) {
             CodePoint::WHITESPACE => continue,
             CodePoint::INVALID => return Err(Error::InvalidCharacter(byte)),
@@ -55,35 +74,25 @@ fn decode<'a>(
             CodePoint(n) => (n, 0),
         };
 
-        // we collect 8 code points (therefore: 6 output bytes) into
-        // `buffer`.  this keeps this loop as tight as possible.
-        if used == 8 {
-            if pad_mask != 0b0000_0000 {
-                return Err(Error::PrematurePadding);
-            }
-
-            let chunk = output
-                .get_mut(output_offset..output_offset + 6)
-                .ok_or(Error::InsufficientOutputSpace)?;
-
-            chunk[0] = (buffer >> 40) as u8;
-            chunk[1] = (buffer >> 32) as u8;
-            chunk[2] = (buffer >> 24) as u8;
-            chunk[3] = (buffer >> 16) as u8;
-            chunk[4] = (buffer >> 8) as u8;
-            chunk[5] = buffer as u8;
-
-            output_offset += 6;
-            buffer = 0;
-            used = 0;
-            pad_mask = 0;
-            shift = SHIFT_INITIAL;
+        // complete blocks are written out below, unless they contain padding.
+        // that is only allowed in the final block, but we have found another item.
+        if used == BLOCK_LEN {
+            return Err(Error::PrematurePadding);
         }
 
+        // we collect 8 code points (therefore: 6 output bytes) into
+        // `buffer`.
         buffer |= (item as u64) << shift;
         shift -= 6;
         pad_mask |= pad << used;
         used += 1;
+
+        if used == BLOCK_LEN && pad_mask == 0 {
+            write_block(buffer, output, &mut output_offset)?;
+            buffer = 0;
+            used = 0;
+            shift = SHIFT_INITIAL;
+        }
     }
 
     // reduce to final block
@@ -145,6 +154,43 @@ fn decode<'a>(
 
     Ok(&output[..output_offset])
 }
+
+/// Decodes `block` into the bottom 48 bits of the return value.
+///
+/// Returns `None` if `block` contains any whitespace, padding or invalid characters.
+/// That is the only fact about `block` that this function branches on, so it does not
+/// leak the value of code points if `decode_byte` does not.
+#[inline(always)]
+fn decode_block(block: &[u8; BLOCK_LEN], decode_byte: &impl Fn(u8) -> CodePoint) -> Option<u64> {
+    let mut decoded = 0;
+    let mut all_bits = 0;
+    for byte in block {
+        let CodePoint(n) = decode_byte(*byte);
+        decoded = (decoded << 6) | u64::from(n);
+        all_bits |= n;
+    }
+
+    // only `WHITESPACE`, `PAD` and `INVALID` have bits outside the bottom six
+    match all_bits & !0x3f {
+        0 => Some(decoded),
+        _ => None,
+    }
+}
+
+/// Writes the bottom 48 bits of `decoded` to `output` at `offset`, and advances `offset`.
+#[inline(always)]
+fn write_block(decoded: u64, output: &mut [u8], offset: &mut usize) -> Result<(), Error> {
+    let [_, _, bytes @ ..] = decoded.to_be_bytes();
+    output
+        .get_mut(*offset..*offset + bytes.len())
+        .ok_or(Error::InsufficientOutputSpace)?
+        .copy_from_slice(&bytes);
+    *offset += bytes.len();
+    Ok(())
+}
+
+/// Number of code points that are decoded at once.
+const BLOCK_LEN: usize = 8;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Error {
@@ -644,6 +690,47 @@ mod tests {
         assert_eq!(decode_both(b"am==", &mut [0u8; 1]), Ok(&b"j"[..]));
         assert_eq!(decode_both(b"am9", &mut [0u8; 2]), Ok(&b"jo"[..]));
         assert_eq!(decode_both(b"am", &mut [0u8; 1]), Ok(&b"j"[..]));
+    }
+
+    #[test]
+    fn whitespace_at_any_position() {
+        let expected = (0..48).map(|i| i * 5).collect::<Vec<u8>>();
+        let encoded = b"AAUKDxQZHiMoLTI3PEFGS1BVWl9kaW5zeH2Ch4yRlpugpaqvtLm+w8jN0tfc4ebr";
+        assert_eq!(decode(encoded), expected);
+
+        for first in 0..=encoded.len() {
+            for second in first..=encoded.len() {
+                let mut input = encoded.to_vec();
+                input.insert(second, b'\n');
+                input.insert(first, b'\r');
+                assert_eq!(decode(&input), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn errors_at_any_position() {
+        for len in (4..=32).step_by(4) {
+            for pos in 0..len {
+                let mut input = alloc::vec![b'A'; len];
+                input[pos] = b'%';
+                assert_eq!(
+                    decode_both(&input, &mut [0u8; 24]),
+                    Err(Error::InvalidCharacter(b'%'))
+                );
+
+                input[pos] = b'=';
+                let expected = match len - pos {
+                    1 => Ok(len / 4 * 3 - 1),
+                    2..=4 => Err(Error::InvalidTrailingPadding),
+                    _ => Err(Error::PrematurePadding),
+                };
+                assert_eq!(
+                    decode_both(&input, &mut [0u8; 24]).map(|out| out.len()),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]
