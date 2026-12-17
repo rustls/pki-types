@@ -12,11 +12,12 @@ include = ["Cargo.toml", "LICENSE-APACHE", "LICENSE-MIT", "src/**/*.rs", "README
 
 [features]
 default = ["alloc"]
-alloc = ["dep:zeroize"]
-std = ["alloc"]
+alloc = ["dep:memchr", "dep:zeroize"]
+std = ["alloc", "memchr?/std"]
 web = ["web-time"]
 
 [dependencies]
+memchr = { version = "2", default-features = false, optional = true }
 zeroize = { version = "1", optional = true }
 
 [dev-dependencies]
@@ -31,6 +32,11 @@ web-time = { version = "1", optional = true }
 [[bench]]
 name = "dns_name"
 harness = false
+
+[[bench]]
+name = "pem"
+harness = false
+required-features = ["std"]
 
 [lints.rust]
 elided_lifetimes_in_paths = "warn"
