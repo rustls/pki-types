@@ -32,6 +32,11 @@ web-time = { version = "1", optional = true }
 name = "dns_name"
 harness = false
 
+[[bench]]
+name = "pem"
+harness = false
+required-features = ["std"]
+
 [lints.rust]
 elided_lifetimes_in_paths = "warn"
 trivial_numeric_casts = "warn"
