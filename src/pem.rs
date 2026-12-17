@@ -10,6 +10,8 @@ use std::fs::File;
 #[cfg(feature = "std")]
 use std::io::{self, ErrorKind};
 
+use memchr::memchr2;
+
 use crate::base64;
 
 /// Items that can be decoded from PEM data.
@@ -168,11 +170,7 @@ impl<'a, T: PemObject> SliceIter<'a, T> {
         self.b64_buf.clear();
         let mut section = None;
         loop {
-            let next_line = if let Some(index) = self
-                .current
-                .iter()
-                .position(|byte| *byte == b'\n' || *byte == b'\r')
-            {
+            let next_line = if let Some(index) = memchr2(b'\n', b'\r', self.current) {
                 let (line, newline_plus_remainder) = self.current.split_at(index);
                 self.current = &newline_plus_remainder[1..];
                 Some(line)
@@ -540,11 +538,7 @@ fn read_until_newline<R: io::BufRead + ?Sized>(r: &mut R, buf: &mut Vec<u8>) -> 
                 Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             };
-            match available
-                .iter()
-                .copied()
-                .position(|b| b == b'\n' || b == b'\r')
-            {
+            match memchr2(b'\n', b'\r', available) {
                 Some(i) => {
                     buf.extend_from_slice(&available[..=i]);
                     (true, i + 1)
