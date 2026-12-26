@@ -393,31 +393,18 @@ impl Buffer {
     }
 
     fn extend_from_slice(&mut self, data: &[u8]) {
-        if !self.secret {
-            self.buf.extend_from_slice(data);
-            return;
-        }
-
-        if data.len() > self.buf.capacity() - self.buf.len() {
+        if self.secret && data.len() > self.buf.capacity() - self.buf.len() {
             let required = self.buf.len().saturating_add(data.len());
             let new_cap = required.max(self.buf.capacity().saturating_mul(2));
             let mut next = Vec::with_capacity(new_cap);
-            for &byte in &self.buf {
-                next.push(byte);
-            }
-            for &byte in data {
-                next.push(byte);
-            }
+            next.extend_from_slice(&self.buf);
+            next.extend_from_slice(data);
             self.buf.as_mut_slice().zeroize();
             self.buf = next;
             return;
         }
 
-        // `Vec::push` is guaranteed not to reallocate when capacity is sufficient,
-        // whereas bulk `extend_from_slice` does not carry that guarantee.
-        for &byte in data {
-            self.buf.push(byte);
-        }
+        self.buf.extend_from_slice(data);
     }
 
     fn clear(&mut self) {
